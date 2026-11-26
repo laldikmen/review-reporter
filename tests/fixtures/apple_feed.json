@@ -1,0 +1,28 @@
+{
+  "feed": {
+    "entry": [
+      {
+        "author": {"name": {"label": "someone"}},
+        "updated": {"label": "2026-11-20T10:15:00-07:00"},
+        "im:rating": {"label": "1"},
+        "im:version": {"label": "4.2.0"},
+        "id": {"label": "11111111111"},
+        "title": {"label": "Crashes on launch"},
+        "content": {"label": "Since the update the app crashes every time I open the shop."}
+      },
+      {
+        "author": {"name": {"label": "another"}},
+        "updated": {"label": "2026-11-21T08:00:00-07:00"},
+        "im:rating": {"label": "5"},
+        "im:version": {"label": "4.2.0"},
+        "id": {"label": "22222222222"},
+        "title": {"label": "Love it"},
+        "content": {"label": "Great app, use it every day."}
+      },
+      {
+        "im:name": {"label": "Metadata entry without a rating"},
+        "id": {"label": "app-meta"}
+      }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+# Secrets
+.env
+
+# Local data (reviews are re-fetchable; gold labels ARE committed)
+data/*.duckdb
+data/*.duckdb.wal
+data/raw/
+
+# Generated reports (commit selected examples to docs/ instead)
+reports/*
+!reports/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

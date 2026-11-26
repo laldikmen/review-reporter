@@ -1,0 +1,34 @@
+# Review categories. The classifier must pick exactly one per review.
+# Edit names/descriptions to fit your apps; the prompt and validation read this file.
+# If you change it after labeling gold data, re-check your gold labels.
+
+prompt_version: v1
+
+categories:
+  - name: bug_crash
+    description: The app crashes, freezes, fails to load, or something is clearly broken.
+  - name: performance
+    description: Slowness, lag, battery drain, overheating, large download size.
+  - name: monetization
+    description: Prices, subscriptions, in-app purchases, pay-to-win, refunds, billing problems.
+  - name: ads
+    description: Too many ads, intrusive ads, ads that break the experience.
+  - name: ux_design
+    description: Confusing navigation, layout, onboarding, notifications, accessibility.
+  - name: core_experience
+    description: The main content itself - gameplay and balance for games, core features working well or badly for other apps.
+  - name: feature_request
+    description: Asks for something new or for something removed to come back.
+  - name: account_access
+    description: Login, sign-up, verification, lost progress, account bans or locks.
+  - name: support
+    description: Customer service quality or responsiveness.
+  - name: praise
+    description: Mainly positive with no specific complaint or request.
+  - name: other
+    description: Spam, off-topic, or too vague to classify.
+
+severity:
+  high: Blocks use of the app or loses money/progress.
+  medium: A real problem the user can work around.
+  low: Minor annoyance, preference, or positive feedback.

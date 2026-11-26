@@ -1,0 +1,36 @@
+# Apps to track. Add or remove freely; the pipeline is app-agnostic.
+# store: play | apple
+# Google Play app_id = the "id=" part of the Play Store URL
+# Apple app_id = the number after "id" in the App Store URL
+# Verify each ID by opening the store page before your first fetch.
+
+apps:
+  - name: clash-royale
+    category: game
+    stores:
+      - store: play
+        app_id: com.supercell.clashroyale
+      - store: apple
+        app_id: "1053012308"
+
+  - name: revolut
+    category: finance
+    stores:
+      - store: play
+        app_id: com.revolut.revolut
+      - store: apple
+        app_id: "932493382"
+
+  - name: duolingo
+    category: education
+    stores:
+      - store: play
+        app_id: com.duolingo
+      - store: apple
+        app_id: "570060128"
+
+defaults:
+  country: us
+  lang: en
+  # Max reviews to pull per app per store per fetch
+  max_reviews: 300

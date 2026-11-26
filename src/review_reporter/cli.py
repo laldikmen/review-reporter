@@ -1,0 +1,151 @@
+"""Command line entry point: `review-reporter <command>`."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import time
+import uuid
+from datetime import datetime, timezone
+
+from review_reporter import store
+from review_reporter.config import ROOT, env, load_targets, load_taxonomy
+from review_reporter.llm import get_client
+
+log = logging.getLogger("review_reporter")
+
+
+def cmd_fetch(con, args) -> None:
+    from review_reporter.fetch import fetch_target
+
+    for t in load_targets():
+        try:
+            reviews = fetch_target(t)
+        except Exception as e:
+            log.error("fetch failed for %s/%s: %s", t.app, t.store, e)
+            continue
+        added = store.insert_reviews(con, reviews)
+        print(f"{t.app:<16} {t.store:<6} fetched {len(reviews):>4}, new {added:>4}")
+
+
+def cmd_classify(con, args) -> None:
+    from review_reporter.classify import classify_pending
+
+    client, tax = get_client(), load_taxonomy()
+    s = classify_pending(con, client, tax, args.run_id, limit=args.limit)
+    print(f"model={client.model} reviews={s.reviews} labeled={s.labeled} invalid={s.invalid} "
+          f"missing={s.missing} quotes_verified={s.quotes_verified}/{s.labeled}")
+
+
+def cmd_label(con, args) -> None:
+    from review_reporter.label import run_labeling
+
+    run_labeling(con, load_taxonomy(), args.n)
+
+
+def cmd_evaluate(con, args) -> None:
+    from review_reporter.evaluate import evaluate, to_markdown
+
+    model = args.model or get_client().model
+    md = to_markdown(evaluate(con, model, load_taxonomy().prompt_version))
+    out = ROOT / "reports" / f"eval_{model.replace('/', '_')}.md"
+    out.write_text(md)
+    print(md + f"\nSaved to {out.relative_to(ROOT)}")
+
+
+def cmd_report(con, args) -> str:
+    from review_reporter.report import build_report
+
+    label_client = get_client()
+    summary_client = get_client(env("SUMMARY_MODEL") or None)
+    rep = build_report(con, summary_client, label_client.model,
+                       load_taxonomy().prompt_version, args.run_id)
+    out = ROOT / "reports" / f"report_{datetime.now(timezone.utc):%Y%m%d_%H%M}.md"
+    out.write_text(rep.markdown)
+    print(f"Saved {out.relative_to(ROOT)} (claims kept {rep.claims_kept}, "
+          f"dropped {len(rep.claims_dropped)})")
+    for d in rep.claims_dropped:
+        log.info("dropped claim: %s", d)
+    if args.slack:
+        from review_reporter.notify import post_to_slack
+
+        print("Posted to Slack." if post_to_slack(rep.slack) else "No SLACK_WEBHOOK_URL set.")
+    return rep.markdown
+
+
+COSTS_SQL = """
+SELECT c.run_id, any_value(r.command), c.step, c.model, count(*),
+       sum(c.input_tokens), sum(c.output_tokens),
+       -- NULL cost = model missing from config/pricing.yaml; don't hide it as $0
+       CASE WHEN count(c.cost_usd) = count(*) THEN sum(c.cost_usd) END,
+       any_value(r.duration_s), sum(CASE WHEN c.ok THEN 0 ELSE 1 END)
+FROM llm_calls c LEFT JOIN runs r USING (run_id)
+GROUP BY c.run_id, c.step, c.model
+ORDER BY min(c.called_at) DESC
+LIMIT 20
+"""
+
+
+def cmd_costs(con, args) -> None:
+    rows = con.execute(COSTS_SQL).fetchall()
+    print("run_id   command     step      model                    calls  in_tok  out_tok"
+          "    cost$  run_s  fails")
+    for r in rows:
+        cost = f"{r[7]:.4f}" if r[7] is not None else "n/a"
+        run_s = f"{r[8]:.1f}" if r[8] is not None else "-"
+        print(f"{r[0][:8]} {(r[1] or '-'):<11} {r[2]:<9} {r[3][:24]:<24} {r[4]:>5} {r[5]:>7} "
+              f"{r[6]:>8} {cost:>8} {run_s:>6} {r[9]:>6}")
+
+
+def cmd_run_weekly(con, args) -> None:
+    """Full pipeline, used by the Cloud Run job."""
+    cmd_fetch(con, args)
+    cmd_classify(con, args)
+    args.slack = True
+    cmd_report(con, args)
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="review-reporter")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("fetch", help="pull new reviews for apps in config/apps.yaml")
+    c = sub.add_parser("classify", help="label unlabeled reviews with the configured LLM")
+    c.add_argument("--limit", type=int, default=None)
+    lb = sub.add_parser("label", help="hand-label a gold set (blind to model labels)")
+    lb.add_argument("-n", type=int, default=150)
+    ev = sub.add_parser("evaluate", help="score model labels against your gold labels")
+    ev.add_argument("--model", default=None, help="defaults to the configured model")
+    r = sub.add_parser("report", help="build the weekly report")
+    r.add_argument("--slack", action="store_true", help="also post to Slack")
+    sub.add_parser("costs", help="token usage and cost per run")
+    w = sub.add_parser("run-weekly", help="fetch + classify + report + Slack")
+    w.add_argument("--limit", type=int, default=None)
+
+    args = p.parse_args(argv)
+    args.run_id = uuid.uuid4().hex
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(levelname)s %(name)s: %(message)s")
+
+    if args.cmd == "run-weekly":
+        store.gcs_download()
+    con = store.connect()
+    tracked = args.cmd in ("fetch", "classify", "report", "run-weekly")
+    t0, ok = time.perf_counter(), False
+    if tracked:
+        store.start_run(con, args.run_id, args.cmd)
+    try:
+        {"fetch": cmd_fetch, "classify": cmd_classify, "label": cmd_label,
+         "evaluate": cmd_evaluate, "report": cmd_report, "costs": cmd_costs,
+         "run-weekly": cmd_run_weekly}[args.cmd](con, args)
+        ok = True
+    finally:
+        if tracked:
+            store.finish_run(con, args.run_id, time.perf_counter() - t0, ok)
+        con.close()
+        if args.cmd == "run-weekly":
+            store.gcs_upload()
+
+
+if __name__ == "__main__":
+    main()

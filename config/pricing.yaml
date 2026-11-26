@@ -1,0 +1,16 @@
+# USD per 1M tokens, per model, used for cost tracking (llm_calls.cost_usd).
+# Each model is priced separately, so a cheap classifier plus a stronger summary model are
+# both costed correctly. A model missing from this file gets cost NULL (shown as "n/a"),
+# never a guessed price.
+#
+# Claude prices: Anthropic first-party API list prices (checked 2026-11-26).
+# Haiku 5.5's price applies to prompts up to 100K tokens; our batches are far below that.
+# Gemini: add the exact model ID from GEMINI_MODEL with its price from
+# https://ai.google.dev/pricing (use 0 for the free tier).
+
+models:
+  claude-haiku-5-5:  {input: 0.10, output: 0.50}
+  claude-sonnet-5-5: {input: 2.00, output: 10.00}
+  claude-opus-5-5:   {input: 4.00, output: 20.00}
+  fake:              {input: 0.0,  output: 0.0}
+  # gemini-<your-model-id>: {input: 0.0, output: 0.0}
