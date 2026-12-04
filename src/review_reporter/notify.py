@@ -17,13 +17,17 @@ def to_slack_mrkdwn(md: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"*\1*", md)
 
 
-def post_to_slack(markdown: str, webhook: str | None = None) -> bool:
+def post_to_slack(markdown: str, webhook: str | None = None, footer: str = "") -> bool:
+    """The footer (e.g. the link to the full report) is added after truncation,
+    so a long message never cuts it off."""
     webhook = webhook or env("SLACK_WEBHOOK_URL")
     if not webhook:
         return False
     text = to_slack_mrkdwn(markdown)
     if len(text) > SLACK_LIMIT:
-        text = text[:SLACK_LIMIT] + "\n…_(truncated; full report saved in reports/)_"
+        text = text[:SLACK_LIMIT] + "\n…_(truncated)_"
+    if footer:
+        text += "\n" + footer
     resp = requests.post(webhook, json={"text": text}, timeout=30)
     resp.raise_for_status()
     return True

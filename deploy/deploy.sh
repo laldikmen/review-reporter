@@ -5,7 +5,11 @@
 #       secrets: Secret Manager   DB file: Cloud Storage bucket (downloaded/uploaded each run)
 #
 # Usage (from the repo root, after `gcloud auth login`):
-#   PROJECT_ID=my-project GEMINI_MODEL=<model-id> ./deploy/deploy.sh
+#   PROJECT_ID=my-project ./deploy/deploy.sh
+#
+# Defaults: Claude Haiku classifies (cheap), Claude Sonnet writes the weekly summary
+# (one call per week). Gemini's free tier (~20 requests/day) is too small for a weekly
+# run; to use Gemini anyway: LLM_PROVIDER=gemini GEMINI_MODEL=<id> SUMMARY_MODEL= ...
 #
 # Safe to re-run: existing resources are reused, the job is redeployed.
 # It asks for secret values interactively (hidden input) and never reads .env.
@@ -17,10 +21,11 @@ JOB="${JOB:-review-reporter}"
 BUCKET="${BUCKET:-${PROJECT_ID}-review-reporter}"
 SCHEDULE="${SCHEDULE:-0 8 * * 1}"          # Mondays 08:00
 TIME_ZONE="${TIME_ZONE:-Etc/UTC}"
-LLM_PROVIDER="${LLM_PROVIDER:-gemini}"
+LLM_PROVIDER="${LLM_PROVIDER:-anthropic}"
 GEMINI_MODEL="${GEMINI_MODEL:-}"
 ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-claude-haiku-5-5}"
-SUMMARY_MODEL="${SUMMARY_MODEL:-}"
+SUMMARY_MODEL="${SUMMARY_MODEL-claude-sonnet-5-5}"  # set SUMMARY_MODEL= to reuse the classifier
+SEED_DB="${SEED_DB:-data/reviews.duckdb}"     # uploaded once if the bucket has no DB yet
 GEMINI_RPM="${GEMINI_RPM:-0}"                 # set 5 on the Gemini free tier
 SA_NAME="review-reporter"
 SA="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -32,6 +37,15 @@ gcloud services enable run.googleapis.com cloudscheduler.googleapis.com \
   secretmanager.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
   storage.googleapis.com
 
+# Source deploys build with the Compute Engine default service account in new projects;
+# it needs the Cloud Run Builder role or the build fails.
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+if gcloud iam service-accounts describe "$BUILD_SA" >/dev/null 2>&1; then
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:$BUILD_SA" \
+    --role roles/run.builder --condition=None >/dev/null
+fi
+
 echo "==> Service account"
 gcloud iam service-accounts describe "$SA" >/dev/null 2>&1 ||
   gcloud iam service-accounts create "$SA_NAME" --display-name "review-reporter job"
@@ -41,6 +55,13 @@ gcloud storage buckets describe "gs://$BUCKET" >/dev/null 2>&1 ||
   gcloud storage buckets create "gs://$BUCKET" --location "$REGION" --uniform-bucket-level-access
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
   --member "serviceAccount:$SA" --role roles/storage.objectAdmin >/dev/null
+# Seed with the local DB so the first run has history (week-over-week trends) and
+# doesn't re-classify reviews that are already labeled. Never overwrites a cloud DB.
+DB_OBJECT="gs://$BUCKET/$(basename "$SEED_DB")"
+if [[ -f "$SEED_DB" ]] && ! gcloud storage objects describe "$DB_OBJECT" >/dev/null 2>&1; then
+  echo "    seeding $DB_OBJECT from $SEED_DB"
+  gcloud storage cp "$SEED_DB" "$DB_OBJECT"
+fi
 
 # Secrets: created once, values typed in by you (hidden). Re-run with ROTATE=1 to add new versions.
 SECRETS=(SLACK_WEBHOOK_URL)

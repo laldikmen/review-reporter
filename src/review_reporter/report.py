@@ -8,6 +8,7 @@ dropped and counted in the report.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -16,6 +17,10 @@ from pydantic import ValidationError
 from review_reporter.grounding import verify_claim
 from review_reporter.llm import LLMClient, extract_json, log_call
 from review_reporter.schemas import ReportClaim, ReportDraft
+
+log = logging.getLogger(__name__)
+
+SUMMARY_ATTEMPTS = 2  # a malformed reply is retried once
 
 # Category share per app, this week vs last week. Shares, not raw counts: the stores only
 # return the newest few hundred reviews, so raw counts mostly measure the fetch cap
@@ -76,7 +81,9 @@ ORDER BY lab.app, lab.store, ranked.rk, n DESC, lab.category
 SUMMARY_SYSTEM = """You write a short weekly product report from app store review data.
 
 Rules:
-- All numbers are already computed in the tables; do not invent or recompute numbers.
+- All numbers are already computed in the tables: shares are whole percentages
+  (*_pct) and changes are percentage points (change_pts). Use them exactly as given;
+  never recompute them or add decimals. Claims with other numbers are deleted.
 - Write at most 6 claims. Each claim is one sentence a product manager can act on.
 - Every claim must cite review_ids from the examples and include 1-2 quotes copied
   EXACTLY, word for word, from those cited reviews. Claims are machine-checked;
@@ -97,6 +104,11 @@ class Report:
 
 def _share(n: int, total: int) -> float | None:
     return n / total if total else None
+
+
+def _pct(share: float | None) -> int | None:
+    """Whole percent, the one rounding used by the tables, the model input and the check."""
+    return None if share is None else round(share * 100)
 
 
 def _week_table(con, model, pv, now):
@@ -144,13 +156,10 @@ def _fmt_week(rows) -> str:
     out = ["| App | Category | This week | Last week | Change | High severity |",
            "|---|---|---|---|---|---|"]
     for r in rows:
-        this = f"{r['this_share']:.0%} ({r['this_week']})" if r["this_share"] is not None else "—"
-        last = f"{r['last_share']:.0%} ({r['last_week']})" if r["last_share"] is not None else "—"
-        if r["this_share"] is not None and r["last_share"] is not None:
-            pts = round((r["this_share"] - r["last_share"]) * 100)
-            change = f"{pts:+d} pts" if pts else "0 pts"
-        else:
-            change = "—"
+        t, la = _pct(r["this_share"]), _pct(r["last_share"])
+        this = f"{t}% ({r['this_week']})" if t is not None else "—"
+        last = f"{la}% ({r['last_week']})" if la is not None else "—"
+        change = "—" if t is None or la is None else (f"{t - la:+d} pts" if t != la else "0 pts")
         out.append(f"| {r['app']} | {r['category']} | {this} | {last} | {change} | "
                    f"{r['high_this_week']} |")
     out.append("")
@@ -166,8 +175,38 @@ def _fmt_versions(rows) -> str:
     for r in rows:
         tag = " (newest)" if r["rank"] == 1 else ""
         out.append(f"| {r['app']} | {r['store']} | {r['app_version']}{tag} | {r['category']} | "
-                   f"{r['n']} | {r['share']:.0%} |")
+                   f"{r['n']} | {_pct(r['share'])}% |")
     return "\n".join(out) + "\n"
+
+
+def _model_tables(week: list[dict], versions: list[dict]) -> dict:
+    """The tables as the model sees them: exactly the numbers shown in the report (whole
+    percents, point changes), so it has nothing to recompute and the check can be exact."""
+    w = []
+    for r in week:
+        t, la = _pct(r["this_share"]), _pct(r["last_share"])
+        w.append({"app": r["app"], "category": r["category"], "this_week": r["this_week"],
+                  "last_week": r["last_week"], "high_this_week": r["high_this_week"],
+                  "this_share_pct": t, "last_share_pct": la,
+                  "change_pts": None if t is None or la is None else t - la})
+    v = [{"app": r["app"], "store": r["store"], "app_version": r["app_version"],
+          "newest": r["rank"] == 1, "category": r["category"], "n": r["n"],
+          "share_pct": _pct(r["share"])} for r in versions]
+    return {"week_table": w, "version_table": v}
+
+
+def _allowed_numbers(tables: dict) -> set[str]:
+    """Every number a claim may state: each number in the model's tables, plus app
+    versions with their prefixes (e.g. "10.158" for 10.158.3)."""
+    nums: set[str] = set()
+    for row in tables["week_table"] + tables["version_table"]:
+        for key, val in row.items():
+            if isinstance(val, int) and not isinstance(val, bool):
+                nums.add(str(abs(val)))
+            elif key == "app_version" and val:
+                parts = str(val).split(".")
+                nums |= {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
+    return nums
 
 
 def build_report(con, client: LLMClient, label_model: str, prompt_version: str, run_id: str,
@@ -179,23 +218,41 @@ def build_report(con, client: LLMClient, label_model: str, prompt_version: str, 
 
     kept: list[ReportClaim] = []
     dropped: list[str] = []
-    headline = "No notable issues this week."
+    # "No data" must not look like "all good": a broken fetch would otherwise post a
+    # healthy-looking report.
+    if sum(r["this_week"] for r in week) == 0:
+        headline = "No labeled reviews in the last 7 days. Check that fetch and classify ran."
+    else:
+        headline = "No notable issues this week."
     if examples:
-        payload = {"week_table": week, "version_table": versions, "examples": examples}
+        tables = _model_tables(week, versions)
+        payload = tables | {"examples": examples}
         user = f"<data>{json.dumps(payload, default=str, ensure_ascii=False)}</data>"
-        res = None
-        try:
-            res = client.complete_json(SUMMARY_SYSTEM, user)
-            draft = ReportDraft.model_validate(extract_json(res.text))
-            log_call(con, run_id, "summary", res, client.model, ok=True)
+        draft, error = None, None
+        # One retry: models occasionally return malformed JSON, and a weekly report
+        # shouldn't be lost to a one-off. Validation itself is never loosened.
+        for _ in range(SUMMARY_ATTEMPTS):
+            res = None
+            try:
+                res = client.complete_json(SUMMARY_SYSTEM, user)
+                draft = ReportDraft.model_validate(extract_json(res.text))
+                log_call(con, run_id, "summary", res, client.model, ok=True)
+                break
+            except (ValidationError, ValueError, KeyError) as e:
+                error = e
+                log_call(con, run_id, "summary", res, client.model, ok=False)
+                log.warning("summary failed validation (%s); output starts: %r",
+                            e, res.text[:800] if res else None)
+        if draft is None:
+            headline = ("Summary unavailable (model output failed validation: "
+                        f"{type(error).__name__}).")
+        else:
             headline = draft.headline
             texts = {e["review_id"]: e["text"] for e in examples}
+            allowed = _allowed_numbers(tables)
             for c in draft.claims:
-                ok, why = verify_claim(c, texts)
+                ok, why = verify_claim(c, texts, allowed)
                 (kept.append(c) if ok else dropped.append(f"{c.statement} [{why}]"))
-        except (ValidationError, ValueError, KeyError) as e:
-            log_call(con, run_id, "summary", res, client.model, ok=False)
-            headline = f"Summary unavailable (model output failed validation: {type(e).__name__})."
 
     head = [f"# Weekly review report — {now:%Y-%m-%d}", "", f"**{headline}**", ""]
     if kept:
@@ -212,5 +269,5 @@ def build_report(con, client: LLMClient, label_model: str, prompt_version: str, 
     markdown = "\n".join(head + tables + verification)
     # Slack gets the findings, not the tables: tables don't render in Slack and would push
     # the findings past the message length limit.
-    slack = "\n".join(head + verification + ["_Full tables are in the saved Markdown report._"])
+    slack = "\n".join(head + verification)  # the CLI adds a link to the full report
     return Report(markdown, len(kept), dropped, slack)

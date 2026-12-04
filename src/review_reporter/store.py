@@ -152,3 +152,18 @@ def gcs_upload() -> None:
 
     storage.Client().bucket(bucket).blob(db_path().name).upload_from_filename(str(db_path()))
     log.info("uploaded DB to gs://%s", bucket)
+
+
+def gcs_upload_report(path: Path) -> str | None:
+    """Keep a report next to the DB (Cloud Run's disk is wiped after each run).
+    Returns a Cloud Console link to it, or None when GCS_BUCKET isn't set."""
+    bucket = env("GCS_BUCKET")
+    if not bucket:
+        return None
+    from google.cloud import storage
+
+    name = f"reports/{path.name}"
+    storage.Client().bucket(bucket).blob(name).upload_from_filename(
+        str(path), content_type="text/markdown")
+    log.info("uploaded report to gs://%s/%s", bucket, name)
+    return f"https://console.cloud.google.com/storage/browser/_details/{bucket}/{name}"

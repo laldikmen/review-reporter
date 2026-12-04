@@ -68,15 +68,23 @@ def cmd_report(con, args) -> str:
     rep = build_report(con, summary_client, label_client.model,
                        load_taxonomy().prompt_version, args.run_id)
     out = ROOT / "reports" / f"report_{datetime.now(timezone.utc):%Y%m%d_%H%M}.md"
+    out.parent.mkdir(exist_ok=True)
     out.write_text(rep.markdown)
     print(f"Saved {out.relative_to(ROOT)} (claims kept {rep.claims_kept}, "
           f"dropped {len(rep.claims_dropped)})")
     for d in rep.claims_dropped:
         log.info("dropped claim: %s", d)
+    try:
+        url = store.gcs_upload_report(out)
+    except Exception as e:  # still deliver the findings if the upload fails
+        log.warning("report upload failed: %s", e)
+        url = None
     if args.slack:
         from review_reporter.notify import post_to_slack
 
-        print("Posted to Slack." if post_to_slack(rep.slack) else "No SLACK_WEBHOOK_URL set.")
+        where = f"<{url}|{out.name}>" if url else f"`{out.relative_to(ROOT)}`"
+        posted = post_to_slack(rep.slack, footer=f"_Full report with tables: {where}_")
+        print("Posted to Slack." if posted else "No SLACK_WEBHOOK_URL set.")
     return rep.markdown
 
 
