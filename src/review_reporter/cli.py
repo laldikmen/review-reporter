@@ -32,7 +32,14 @@ def cmd_classify(con, args) -> None:
     from review_reporter.classify import classify_pending
 
     client, tax = get_client(), load_taxonomy()
-    s = classify_pending(con, client, tax, args.run_id, limit=args.limit)
+    only_ids = None
+    if getattr(args, "gold", False):
+        from review_reporter.evaluate import load_gold
+
+        only_ids = list(load_gold())
+        if not only_ids:
+            raise SystemExit("No gold labels yet. Run `review-reporter label` first.")
+    s = classify_pending(con, client, tax, args.run_id, limit=args.limit, only_ids=only_ids)
     print(f"model={client.model} reviews={s.reviews} labeled={s.labeled} invalid={s.invalid} "
           f"missing={s.missing} quotes_verified={s.quotes_verified}/{s.labeled}")
 
@@ -112,6 +119,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("fetch", help="pull new reviews for apps in config/apps.yaml")
     c = sub.add_parser("classify", help="label unlabeled reviews with the configured LLM")
     c.add_argument("--limit", type=int, default=None)
+    c.add_argument("--gold", action="store_true",
+                   help="only classify reviews in the gold set (to evaluate on a tight quota)")
     lb = sub.add_parser("label", help="hand-label a gold set (blind to model labels)")
     lb.add_argument("-n", type=int, default=150)
     ev = sub.add_parser("evaluate", help="score model labels against your gold labels")

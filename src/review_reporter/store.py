@@ -108,18 +108,25 @@ def insert_labels(
     )
 
 
-def unlabeled_reviews(con, model: str, prompt_version: str, limit: int | None = None) -> list[dict]:
+def unlabeled_reviews(con, model: str, prompt_version: str, limit: int | None = None,
+                      only_ids: list[str] | None = None) -> list[dict]:
+    """Reviews this model/prompt hasn't labeled yet, newest first.
+    only_ids restricts to those reviews (e.g. the gold set, to evaluate on a tight quota)."""
     sql = """
         SELECT r.review_id, r.rating, r.title, r.text FROM reviews r
         LEFT JOIN labels l ON l.review_id = r.review_id
              AND l.model = ? AND l.prompt_version = ?
         WHERE l.review_id IS NULL
-        ORDER BY r.created_at DESC
     """
+    params: list = [model, prompt_version]
+    if only_ids is not None:
+        sql += " AND list_contains(?, r.review_id)"
+        params.append(list(only_ids))
+    sql += " ORDER BY r.created_at DESC"
     if limit:
         sql += f" LIMIT {int(limit)}"
     cols = ["review_id", "rating", "title", "text"]
-    return [dict(zip(cols, row)) for row in con.execute(sql, [model, prompt_version]).fetchall()]
+    return [dict(zip(cols, row)) for row in con.execute(sql, params).fetchall()]
 
 
 # ---------- optional GCS persistence ----------

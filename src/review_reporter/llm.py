@@ -7,12 +7,51 @@ cost and latency so the README can report real cost-per-report numbers.
 from __future__ import annotations
 
 import json
+import logging
 import re
+import threading
 import time
 from dataclasses import dataclass
 from typing import Protocol
 
 from review_reporter.config import env, load_prices
+
+log = logging.getLogger(__name__)
+
+RETRYABLE_CODES = {429, 500, 503}  # rate limited, server error, overloaded
+MAX_ATTEMPTS = 6
+
+
+class RateLimiter:
+    """Spaces calls so at most `rpm` start per minute, across all threads.
+    rpm = 0 means no limit."""
+
+    def __init__(self, rpm: float, clock=time.monotonic, sleep=time.sleep):
+        self.interval = 60.0 / rpm if rpm else 0.0
+        self._next = 0.0
+        self._lock = threading.Lock()
+        self._clock, self._sleep = clock, sleep
+
+    def wait(self) -> None:
+        if not self.interval:
+            return
+        with self._lock:
+            now = self._clock()
+            start = max(now, self._next)
+            self._next = start + self.interval
+        if start > now:
+            self._sleep(start - now)
+
+
+def retry_delay(err: Exception, attempt: int) -> float | None:
+    """Seconds to wait before retrying, or None if the error isn't worth retrying.
+    Uses the server's own "retry in Xs" hint when it gives one."""
+    if getattr(err, "code", None) not in RETRYABLE_CODES:
+        return None
+    if "PerDay" in str(err):  # daily quota: waiting a minute won't help, fail fast
+        return None
+    m = re.search(r"retry in ([\d.]+)s", str(err))
+    return float(m.group(1)) + 1.0 if m else min(60.0, 5.0 * 2**attempt)
 
 
 @dataclass
@@ -48,12 +87,33 @@ class GeminiClient:
     def __init__(self, model: str | None = None):
         from google import genai
 
-        self.model = model or env("GEMINI_MODEL")
+        # Accept both "gemini-x" and "models/gemini-x"; store the bare ID so labels and
+        # pricing always use one name per model.
+        self.model = (model or env("GEMINI_MODEL")).removeprefix("models/")
         if not self.model:
             raise RuntimeError("Set GEMINI_MODEL in .env (copy the exact ID from AI Studio).")
         self._client = genai.Client(api_key=env("GEMINI_API_KEY") or None)
+        # Free tier allows only a few requests per minute per model: set GEMINI_RPM to match.
+        self._limiter = RateLimiter(float(env("GEMINI_RPM", "0") or 0))
+        self._sleep = time.sleep
 
     def complete_json(self, system: str, user: str) -> LLMResult:
+        for attempt in range(MAX_ATTEMPTS):
+            self._limiter.wait()
+            try:
+                return self._call(system, user)
+            except Exception as e:
+                delay = retry_delay(e, attempt)
+                if delay is None or attempt == MAX_ATTEMPTS - 1:
+                    raise
+                quota = re.search(r"quotaId'?: '?([A-Za-z-]+)", str(e))
+                log.info("gemini %s%s, retrying in %.0fs (attempt %d/%d)",
+                         getattr(e, "code", "?"), f" ({quota.group(1)})" if quota else "",
+                         delay, attempt + 1, MAX_ATTEMPTS)
+                self._sleep(delay)
+        raise AssertionError("unreachable")
+
+    def _call(self, system: str, user: str) -> LLMResult:
         from google.genai import types
 
         t0 = time.perf_counter()
@@ -64,6 +124,8 @@ class GeminiClient:
                 system_instruction=system,
                 response_mime_type="application/json",
                 temperature=0,
+                # We pass no tools, so turn off automatic function calling.
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             ),
         )
         usage = resp.usage_metadata
@@ -71,7 +133,9 @@ class GeminiClient:
             text=resp.text or "",
             model=self.model,
             input_tokens=getattr(usage, "prompt_token_count", 0) or 0,
-            output_tokens=getattr(usage, "candidates_token_count", 0) or 0,
+            # Thinking tokens are billed as output but reported separately; count both.
+            output_tokens=(getattr(usage, "candidates_token_count", 0) or 0)
+            + (getattr(usage, "thoughts_token_count", 0) or 0),
             latency_s=time.perf_counter() - t0,
         )
 
@@ -171,5 +235,6 @@ def log_call(con, run_id: str, step: str, res: LLMResult | None, model: str, ok:
         "latency_s, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [run_id, step, model,
          res.input_tokens if res else 0, res.output_tokens if res else 0,
-         res.cost_usd if res else None, res.latency_s if res else 0.0, ok],
+         # A call that got no response used no tokens, so it cost nothing.
+         res.cost_usd if res else 0.0, res.latency_s if res else 0.0, ok],
     )

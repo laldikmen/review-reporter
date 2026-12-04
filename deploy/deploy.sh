@@ -21,6 +21,7 @@ LLM_PROVIDER="${LLM_PROVIDER:-gemini}"
 GEMINI_MODEL="${GEMINI_MODEL:-}"
 ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-claude-haiku-5-5}"
 SUMMARY_MODEL="${SUMMARY_MODEL:-}"
+GEMINI_RPM="${GEMINI_RPM:-0}"                 # set 5 on the Gemini free tier
 SA_NAME="review-reporter"
 SA="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 
@@ -69,8 +70,8 @@ gcloud run jobs deploy "$JOB" \
   --source . \
   --region "$REGION" \
   --service-account "$SA" \
-  --tasks 1 --max-retries 1 --task-timeout 30m --memory 1Gi \
-  --set-env-vars "LLM_PROVIDER=${LLM_PROVIDER},GEMINI_MODEL=${GEMINI_MODEL},ANTHROPIC_MODEL=${ANTHROPIC_MODEL},SUMMARY_MODEL=${SUMMARY_MODEL},GCS_BUCKET=${BUCKET}" \
+  --tasks 1 --max-retries 1 --task-timeout 90m --memory 1Gi \
+  --set-env-vars "LLM_PROVIDER=${LLM_PROVIDER},GEMINI_MODEL=${GEMINI_MODEL},ANTHROPIC_MODEL=${ANTHROPIC_MODEL},SUMMARY_MODEL=${SUMMARY_MODEL},GEMINI_RPM=${GEMINI_RPM},GCS_BUCKET=${BUCKET}" \
   --set-secrets "${SET_SECRETS%,}"
 
 echo "==> Weekly trigger ($SCHEDULE, $TIME_ZONE)"

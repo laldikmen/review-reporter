@@ -42,3 +42,22 @@ def test_cli_records_run_duration_and_costs(tmp_path, monkeypatch, capsys, sampl
     (cmd, dur, ok), = con.execute("SELECT command, duration_s, ok FROM runs").fetchall()
     con.close()
     assert cmd == "classify" and ok and dur is not None and dur >= 0
+
+
+def test_gemini_counts_thinking_tokens_and_strips_models_prefix(monkeypatch):
+    """Gemini reports thinking tokens separately from the answer, but bills them as output."""
+    from types import SimpleNamespace
+
+    from review_reporter.llm import GeminiClient
+
+    usage = SimpleNamespace(prompt_token_count=100, candidates_token_count=40,
+                            thoughts_token_count=500)
+    fake_models = SimpleNamespace(
+        generate_content=lambda **kw: SimpleNamespace(text="{}", usage_metadata=usage))
+    monkeypatch.setattr("google.genai.Client",
+                        lambda **kw: SimpleNamespace(models=fake_models))
+
+    client = GeminiClient("models/gemini-test")
+    assert client.model == "gemini-test"
+    res = client.complete_json("sys", "user")
+    assert (res.input_tokens, res.output_tokens) == (100, 540)

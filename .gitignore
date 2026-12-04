@@ -25,3 +25,6 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Discarded gold-label attempts (kept locally, never committed)
+data/gold/*.backup-*.csv
