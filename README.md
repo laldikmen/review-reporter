@@ -1,5 +1,7 @@
 # Review Reporter
 
+[![CI](https://github.com/laldikmen/review-reporter/actions/workflows/ci.yml/badge.svg)](https://github.com/laldikmen/review-reporter/actions/workflows/ci.yml)
+
 > Turns App Store and Google Play reviews into a **cited, verified weekly product report** in
 > Slack. Every finding quotes real reviews, and code checks each quote and number before it
 > is posted.
