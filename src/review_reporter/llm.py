@@ -145,6 +145,10 @@ class AnthropicClient:
         import anthropic
 
         self.model = model or env("ANTHROPIC_MODEL", "claude-haiku-5-5")
+        # Fail once at startup with a clear message, not once per batch with an SDK error.
+        if not env("ANTHROPIC_API_KEY"):
+            raise RuntimeError("Set ANTHROPIC_API_KEY in .env "
+                               "(key from https://platform.claude.com/settings/keys).")
         self._client = anthropic.Anthropic()
 
     def complete_json(self, system: str, user: str) -> LLMResult:

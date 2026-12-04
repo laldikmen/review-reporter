@@ -61,3 +61,14 @@ def test_gemini_counts_thinking_tokens_and_strips_models_prefix(monkeypatch):
     assert client.model == "gemini-test"
     res = client.complete_json("sys", "user")
     assert (res.input_tokens, res.output_tokens) == (100, 540)
+
+
+def test_anthropic_client_without_key_fails_at_startup(monkeypatch):
+    """A missing key should stop the run once with a clear message, not fail every batch."""
+    import pytest
+
+    from review_reporter.llm import AnthropicClient
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        AnthropicClient("claude-haiku-5-5")
