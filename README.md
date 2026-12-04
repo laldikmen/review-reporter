@@ -1,110 +1,201 @@
 # Review Reporter
 
-> Turns App Store and Google Play reviews for any app into a **cited, verified weekly product
-> report** in Slack, and flags issue spikes by app version.
+> Turns App Store and Google Play reviews into a **cited, verified weekly product report** in
+> Slack. Every finding quotes real reviews, and code checks each quote and number before it
+> is posted.
 
-<!-- TODO: add a screenshot of a Slack report + link to a 2-minute demo video -->
+![A weekly report posted to Slack by the Cloud Run job: headline, five findings with quotes and review IDs, a verification line, and a link to the full report](docs/slack.png)
+
+<sub>A real report from the deployed job. One more claim was written but dropped by the verifier.</sub>
+
+<!-- TODO: link to a 60-second demo video -->
 
 **Why:** product teams get hundreds of reviews per release and rarely read them. This agent reads
-them, sorts them into a configurable set of categories, and posts a short report every week. Every
-claim in the report links back to real reviews, and quotes are checked by code, not by trust.
+them, sorts them into a configurable set of categories, compares releases, and posts a short report
+every Monday. LLMs are good at reading reviews and bad at being trusted, so the design treats every
+model output as a claim to check: labels are validated, quotes must appear word for word in the
+cited review, and numbers come from SQL.
+
+It runs on Google Cloud as a weekly Cloud Run job and currently tracks Clash Royale, Revolut and
+Duolingo (3,772 reviews). Apps are configured in YAML; the pipeline is app-agnostic.
 
 ## Results
 
-<!-- Fill these in with your own measured numbers. Don't estimate. -->
+All numbers below are measured, not estimated.
 
-| | Gemini `<model>` | Claude Haiku 5.5 |
+**Classification vs my hand-labeled gold set** (prompt v1):
+
+| | Claude Haiku 5.5 | Gemini (`gemini-4-hydrogen`, free tier) |
 |---|---|---|
-| Category accuracy (n = `<N>` hand-labeled reviews) | `<x>`% | `<x>`% |
-| Category macro-F1 | `<x.xx>` | `<x.xx>` |
-| Evidence quotes found verbatim | `<x>`% | `<x>`% |
-| Cost per weekly report (`<N>` reviews, 3 apps) | $`<x>` | $`<x>` |
-| Report claims dropped by the verifier | `<x>` of `<y>` | `<x>` of `<y>` |
+| Gold reviews evaluated | 150 | 70 (free-tier daily quota) |
+| Category accuracy | 86.7% | 84.3% |
+| Category macro-F1 | 0.72 | 0.64 |
+| Severity accuracy | 93.3% | 94.3% |
+| Evidence quotes found verbatim | 98.7% | 100% |
+
+On the **same 70 reviews**, the two models are close: Gemini 84.3%, Haiku 82.9%, and they agree
+with each other on 88.6%. Haiku's higher overall score comes from the 80 reviews Gemini didn't
+get to, so I don't claim either model is better yet.
+
+**Cost and speed:**
+
+| | |
+|---|---|
+| Classification (Haiku, batches of 20) | **$0.10 per 1,000 reviews** ($0.38 for all 3,772) |
+| Weekly summary (Sonnet 5.5, one call) | $0.045 per report |
+| Real cloud run: fetch + classify 102 new reviews + report + Slack | **$0.049, 49 s** |
+| GCP (Cloud Run, Scheduler, Secret Manager, Storage, Artifact Registry) | a few cents a month at this volume |
+
+A cheap model does the high-volume work and a stronger model writes the one summary per week.
+Every call is logged with tokens, cost and latency (`review-reporter costs`).
+
+### What the checks caught
+
+These are real cases from building and running it:
+
+- **37 invented evidence quotes** out of 3,772 labels (1.0%): the quote isn't in the review it
+  was attached to (the two I traced weren't anywhere in the dataset). These labels are stored with
+  `quote_verified = false`, and the evaluation reports the rate.
+- **A fabricated citation:** the summary model cited `play:8b2f7c6c-placeholder`, a review ID
+  that doesn't exist. The claim was dropped before reaching Slack.
+- **Recomputed numbers:** the model wrote "bug_crash share rose from 3.6% to 6.8%" while the
+  table showed 4% and 7%. The claim was dropped, and the fix was to give the model the table's
+  own rounded numbers, so it has nothing to recompute.
+- **Stale data looking like good news:** with 8-day-old data the first report said "No notable
+  issues this week". It now says no reviews arrived, so a broken fetch can't pass for a quiet week.
+
+Across the 4 reports with a summary so far, 22 claims were kept and 2 dropped.
 
 ## How it works
 
+```mermaid
+flowchart LR
+    A[App Store RSS] --> F[fetch]
+    P[Google Play] --> F
+    F --> DB[(DuckDB)]
+    DB --> C["classify<br/>Haiku, Pydantic-validated,<br/>quote checked"]
+    C --> DB
+    DB --> T["SQL trends<br/>week vs week,<br/>version vs version"]
+    T --> S["summary<br/>Sonnet, cites review IDs"]
+    S --> V{"verifier<br/>quotes, IDs, numbers"}
+    V -->|kept claims| SL[Slack]
+    V --> MD[Markdown report]
 ```
-App Store RSS ─┐                                    ┌─> Slack (weekly)
-               ├─> DuckDB ─> LLM classify ─> SQL trends ─> LLM summary ─> verifier ─┤
-Google Play ───┘   (dedup)   (Pydantic-       (numbers     (claims cite   (quotes    └─> reports/*.md
-                              validated)       from SQL)    review IDs)    must match)
-```
 
-1. **Fetch** recent reviews for every app in `config/apps.yaml` (reviewer names are not stored).
-2. **Classify** each review with an LLM into the categories in `config/taxonomy.yaml`, with
-   severity, sentiment, feature, and an evidence quote. Output is validated with Pydantic; labels
-   with unknown categories are rejected, and each evidence quote is checked against the review.
-3. **Trends** are computed in SQL: this week vs last week, and newest app version vs the previous one.
-4. **Summary:** an LLM writes at most 6 short findings. Each must cite review IDs and quote them
-   word for word. `grounding.py` drops any claim whose quote isn't in the cited review.
-5. **Deliver** to Slack and save the full report as Markdown.
+1. **Fetch** recent reviews for every app and store in `config/apps.yaml` (reviewer names are not
+   stored). Re-fetching is idempotent.
+2. **Classify** reviews in parallel batches into the categories in `config/taxonomy.yaml`, with
+   severity, sentiment, feature and an evidence quote. Output is validated with Pydantic; unknown
+   categories, unknown or duplicate review IDs are rejected, and each quote is checked against its
+   review. Labels are keyed by model and `prompt_version`, so models and prompts can be compared
+   on the same data.
+3. **Trends** in SQL: each category's share of an app's reviews this week vs last week, and newest
+   app version vs the previous one, per store (Play and iOS number versions differently).
+4. **Summary:** the strong model gets the SQL tables and up to 12 example reviews per app
+   (excluding `praise` and `other`, most severe first), and writes at most 6 findings. Each must cite review IDs and quote them word for word.
+5. **Verify** (`grounding.py`): a claim is dropped if a cited review doesn't exist, a quote isn't
+   in the cited reviews, or a number isn't in the SQL tables or the cited reviews.
+6. **Deliver:** the findings go to Slack; the full report with tables is saved as Markdown (to
+   Cloud Storage in the cloud) and linked from the Slack message.
 
-## Verification and evaluation
+## Evaluation
 
-- **Gold set:** `<N>` reviews hand-labeled by me (blind to model output) with `review-reporter label`,
-  sampled across apps with a fixed seed. Stored in `data/gold/gold_labels.csv`.
-- **Metrics:** accuracy, per-category precision/recall/F1, severity accuracy, quote verification rate
-  (`review-reporter evaluate`).
-- **What I learned from the errors:** <!-- e.g. which categories get confused and what you changed -->
+- **Gold set:** 150 reviews (50 per app) that I labeled by hand with `review-reporter label`,
+  without seeing model output. Stored in `data/gold/gold_labels.csv`. No AI tool was allowed to
+  create or edit it; a model grading itself against labels it wrote would measure nothing.
+- **Metrics** (`review-reporter evaluate`): accuracy, per-category precision, recall and F1,
+  severity accuracy, quote verification rate, and the most common confusions.
+- **What the errors show:** most disagreements are about category boundaries, not model
+  mistakes:
+  - Positive comments about the content (lessons, gameplay) get labeled `core_experience`
+    instead of `praise`, because its definition says "core features working well or badly".
+  - Network errors fall between `performance` and `bug_crash`.
+  - "Lost progress" is listed under `account_access` but is often a bug.
+  Clarifying these definitions is the next prompt version (v2), measured against the same gold
+  set.
+- **Caveat:** 90 of the 150 gold labels are `praise`, and `ads` and `support` don't appear at
+  all, so F1 for rare categories rests on 2–7 examples and is noisy. Macro-F1 averages only
+  categories present in the gold set.
 
 ## How I built it with AI
 
-<!-- Required by many AI-engineering roles. Be specific and honest. Examples of what to write:
-- Which parts I wrote myself vs. with Claude Code, and how I reviewed the diffs
-- 2-3 concrete mistakes the AI made that I caught (and how: a test, reading output, the verifier)
-- Why gold labels were done by hand -->
+I built this with Claude Code as a pair programmer. I set the scope, chose the apps and
+categories, labeled the gold set, and reviewed every change; each behavior change came with a
+test. Rules in [`CLAUDE.md`](CLAUDE.md) kept the AI away from the gold labels and secrets, and
+required that report numbers come from SQL.
+
+Mistakes the AI made, and how they were caught:
+
+- **Undercounted cost.** The first Gemini client ignored thinking tokens, which are billed as
+  output but reported separately. Fixed and covered by a test.
+- **Retried what can't succeed.** Retry logic treated Gemini's daily quota like the per-minute
+  one and waited about 10 minutes before failing. It now fails fast on daily limits.
+- **Sent a parameter the API rejects.** `temperature` returns a 400 on current Claude models.
+- **Trusted a library's argument.** Google Play fetches returned 400 reviews with a cap of 300;
+  the library ignores `count` when paginating. Caught by inspecting the first real fetch.
+- **A link to a file that no longer exists.** The Slack message pointed to a Markdown report
+  saved on Cloud Run's disk, which is wiped after each run. Caught in the first cloud run; reports
+  now go to Cloud Storage.
+- **A check that was too strict for its input.** The number check dropped a valid finding
+  because the model was given raw fractions and rounded them its own way. The fix changed the
+  input, not the check.
 
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-cp .env.example .env          # add your keys
+cp .env.example .env                  # add ANTHROPIC_API_KEY (and/or Gemini settings)
 review-reporter fetch
 review-reporter classify --limit 40   # try a small batch first
 review-reporter label -n 150          # hand-label the gold set
+review-reporter classify --gold       # label only gold reviews (cheap evaluation)
 review-reporter evaluate
 review-reporter report --slack
 review-reporter costs                 # tokens, $ and run time per run
 ```
 
-Model prices for cost tracking are in `config/pricing.yaml`, per model, so a cheap classifier
-and a stronger `SUMMARY_MODEL` (which may be from another provider) are each costed correctly.
+`LLM_PROVIDER` picks the classifier (`anthropic`, `gemini` or `fake`); `SUMMARY_MODEL` can be a
+different, stronger model from either provider. Prices are per model in `config/pricing.yaml`.
 
-Tests run offline with a fake model: `pytest -q`.
+Tests run offline with a fake model and never call a real API: `pytest -q` (34 tests). CI runs
+lint and tests on every push.
 
-## Deploy (Google Cloud Run job + Cloud Scheduler)
+## Deploy (Cloud Run job + Cloud Scheduler)
 
 ```
-Cloud Scheduler (Mon 08:00) ──> Cloud Run job: review-reporter run-weekly ──> Slack
-                                   │  secrets from Secret Manager
-                                   └─ DuckDB file pulled from / pushed to a GCS bucket
+Cloud Scheduler (Mon 08:00 UTC) ──> Cloud Run job: review-reporter run-weekly ──> Slack
+                                       │  API keys + webhook from Secret Manager
+                                       └─ DuckDB file and reports in a Cloud Storage bucket
 ```
 
 ```bash
 gcloud auth login
-PROJECT_ID=<your-project> GEMINI_MODEL=<model-id> ./deploy/deploy.sh
+PROJECT_ID=<your-project> ./deploy/deploy.sh
 gcloud run jobs execute review-reporter --region europe-west1 --wait   # first run by hand
 ```
 
 [`deploy/deploy.sh`](deploy/deploy.sh) enables the APIs, creates a service account with only the
 roles it needs (read its secrets, write its bucket, run its job), asks for secret values with
-hidden input, builds the image with Cloud Build and creates the weekly Scheduler trigger. It is
-safe to re-run. `.gcloudignore` keeps `.env` and local data out of the build upload.
+hidden input (it never reads `.env`), seeds the bucket with the local database, builds the image
+with Cloud Build and creates the weekly trigger. It is safe to re-run. Defaults: Haiku classifies,
+Sonnet summarizes; Gemini's free tier (about 20 requests a day) is too small for a weekly run.
 
-Cloud Run's disk is wiped after each run, so the DuckDB file is downloaded from the bucket at
-the start of `run-weekly` and uploaded at the end. That is fine for one weekly writer; a job that
-ran concurrently would need Postgres instead.
+Cloud Run's disk is wiped after each run, so the DuckDB file is downloaded from the bucket at the
+start and uploaded at the end. That's fine for one weekly writer; concurrent runs would need
+Postgres.
 
 ## Limitations
 
-- App Store RSS returns only the most recent reviews (a few hundred); Google Play scraping is
-  unofficial and may break. For a busy app the newest 300 reviews can all be from one day, so
-  the weekly table compares category *shares*, not raw counts.
-- Play and iOS version numbers use different schemes, so version trends are per store.
-- English reviews only for now.
-- Gold set is small (`<N>`), so per-category numbers for rare categories are noisy.
+- App Store RSS returns only the most recent reviews, and Google Play scraping is unofficial and
+  may break. For a busy app the newest 300 reviews can all be from one or two days, so the weekly
+  table compares category *shares*, not raw counts.
+- Reviews are fetched with `country=us`, `lang=en`, but some are in other languages (e.g.
+  Spanish). The model labels them, but the gold set is mostly English.
+- The number check allows any number that appears in the cited reviews or the tables, including
+  version prefixes. It stops invented statistics, not every possible misuse of a real number.
+- The gold set is small and skewed toward `praise` (see Evaluation).
 
 ## Stack
 
-Python · Pydantic · DuckDB (SQL) · Gemini API / Claude API · Google Cloud Run, Scheduler, Secret
-Manager, Cloud Storage · Slack webhooks · GitHub Actions
+Python · Pydantic · DuckDB (SQL) · Claude API (Haiku, Sonnet) · Gemini API · Google Cloud Run,
+Scheduler, Secret Manager, Cloud Storage, Cloud Build · Slack webhooks · GitHub Actions

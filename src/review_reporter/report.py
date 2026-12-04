@@ -262,8 +262,8 @@ def build_report(con, client: LLMClient, label_model: str, prompt_version: str, 
             head.append(f"- {c.statement} — {quotes} ({', '.join(c.review_ids)})")
         head.append("")
     verification = ["## Verification", "",
-                    f"{len(kept)} claims kept, {len(dropped)} dropped because a quote or review "
-                    "ID could not be verified.", ""]
+                    f"{len(kept)} claims kept, {len(dropped)} dropped because a quote, "
+                    "review ID or number could not be verified.", ""]
     tables = ["## Volume by category (last 7 days vs previous 7)", "", _fmt_week(week),
               "## Newest version vs previous version", "", _fmt_versions(versions)]
     markdown = "\n".join(head + tables + verification)

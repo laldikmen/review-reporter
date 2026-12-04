@@ -63,3 +63,8 @@ def test_slack_footer_survives_truncation(monkeypatch):
                         lambda url, json, timeout: sent.update(json) or _Resp())
     notify.post_to_slack("x" * 10_000, webhook="https://example.invalid", footer="LINK")
     assert sent["text"].endswith("LINK") and "(truncated)" in sent["text"]
+
+
+def test_slack_shows_list_items_as_bullets():
+    text = notify.to_slack_mrkdwn("## Key findings\n\n- Crashes on launch — “a - b”\n- Login fails")
+    assert text == "*Key findings*\n\n• Crashes on launch — “a - b”\n• Login fails"

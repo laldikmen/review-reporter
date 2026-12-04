@@ -12,8 +12,10 @@ SLACK_LIMIT = 3500  # stay under Slack's per-message text limit
 
 
 def to_slack_mrkdwn(md: str) -> str:
-    """Rough Markdown -> Slack mrkdwn: headings and **bold** become *bold*."""
+    """Rough Markdown -> Slack mrkdwn: headings and **bold** become *bold*, and "- " list
+    items become "• " (Slack shows Markdown list dashes as plain dashes)."""
     md = re.sub(r"^#+\s*(.+)$", r"*\1*", md, flags=re.M)
+    md = re.sub(r"^- ", "• ", md, flags=re.M)
     return re.sub(r"\*\*(.+?)\*\*", r"*\1*", md)
 
 
