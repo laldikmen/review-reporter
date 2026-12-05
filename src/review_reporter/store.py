@@ -79,6 +79,8 @@ def connect(path: Path | None = None) -> duckdb.DuckDBPyConnection:
 
 
 def insert_reviews(con: duckdb.DuckDBPyConnection, reviews: list[Review]) -> int:
+    if not reviews:  # DuckDB rejects executemany with no rows
+        return 0
     before = con.execute("SELECT count(*) FROM reviews").fetchone()[0]
     con.executemany(
         "INSERT OR IGNORE INTO reviews (review_id, app, store, rating, title, text, "
@@ -97,6 +99,8 @@ def insert_labels(
     model: str,
     prompt_version: str,
 ) -> None:
+    if not labels:
+        return
     con.executemany(
         "INSERT OR REPLACE INTO labels (review_id, model, prompt_version, category, severity, "
         "sentiment, feature, evidence_quote, quote_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

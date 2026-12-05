@@ -49,3 +49,61 @@ def test_fetch_play_never_exceeds_max_reviews(monkeypatch):
     out = fetch_play(t)
     assert len(out) == 300
     assert len({r.review_id for r in out}) == 300
+
+
+class _Resp:
+    def __init__(self, entries):
+        self.status_code = 200
+        self._entries = entries
+
+    def json(self):
+        return {"feed": {"entry": self._entries} if self._entries else {}}
+
+
+def _apple_target():
+    from review_reporter.config import StoreTarget
+
+    return StoreTarget(app="demo", store="apple", app_id="1", country="us", lang="en",
+                       max_reviews=300)
+
+
+def test_fetch_apple_retries_an_empty_first_page(monkeypatch):
+    """Apple's feed sometimes answers 200 with no entries for an app that has reviews."""
+    from review_reporter import fetch
+
+    entries = json.loads((FIX / "apple_feed.json").read_text())["feed"]["entry"]
+    pages = iter([[], [], entries, []])  # page 1 empty twice, then reviews; page 2 empty
+    monkeypatch.setattr(fetch.requests, "get", lambda url, timeout: _Resp(next(pages)))
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    assert len(fetch.fetch_apple(_apple_target())) == 2
+
+
+def test_fetch_apple_gives_up_quietly_when_feed_stays_empty(monkeypatch, caplog):
+    from review_reporter import fetch
+
+    calls = []
+    monkeypatch.setattr(fetch.requests, "get",
+                        lambda url, timeout: calls.append(url) or _Resp([]))
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    assert fetch.fetch_apple(_apple_target()) == []
+    assert len(calls) == 1 + fetch.APPLE_EMPTY_RETRIES
+    assert "empty after" in caplog.text
+
+
+def test_fetch_survives_a_store_that_returns_no_reviews(tmp_path, monkeypatch, capsys,
+                                                         sample_reviews):
+    """An empty store used to crash the weekly run (DuckDB rejects executemany([]))."""
+    from review_reporter import cli, fetch, store
+    from review_reporter.config import StoreTarget
+
+    targets = [StoreTarget(app="demo-game", store=s, app_id="x", country="us", lang="en",
+                           max_reviews=300) for s in ("apple", "play")]
+    monkeypatch.setattr(cli, "load_targets", lambda: targets)
+    monkeypatch.setattr(fetch, "fetch_target",
+                        lambda t: [] if t.store == "apple" else sample_reviews)
+    con = store.connect(tmp_path / "r.duckdb")
+    cli.cmd_fetch(con, None)
+    out = capsys.readouterr().out
+    assert "apple  fetched    0, new    0" in out and "new    5" in out
+    assert store.insert_reviews(con, []) == 0
+    store.insert_labels(con, [], "fake", "v1")  # no rows: no error

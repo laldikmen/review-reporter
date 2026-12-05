@@ -6,6 +6,7 @@ Parsing is split from fetching so it can be unit-tested with saved fixtures.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
 
 import requests
@@ -88,17 +89,36 @@ def parse_apple(entry: dict, app: str) -> Review | None:
     )
 
 
+APPLE_EMPTY_RETRIES = 3
+APPLE_RETRY_WAIT_S = 5.0
+
+
+def _apple_entries(url: str) -> list[dict] | None:
+    """Entries on one feed page; None on an HTTP error."""
+    resp = requests.get(url, timeout=30)
+    if resp.status_code != 200:
+        log.warning("apple feed %s -> HTTP %s", url, resp.status_code)
+        return None
+    entries = resp.json().get("feed", {}).get("entry", [])
+    return [entries] if isinstance(entries, dict) else entries  # one entry isn't a list
+
+
 def fetch_apple(t: StoreTarget, max_pages: int = 10) -> list[Review]:
+    """The App Store RSS feed sometimes answers 200 with an empty feed for an app that has
+    reviews, so an empty first page is retried before it is taken as "no reviews"."""
     out: list[Review] = []
     for page in range(1, max_pages + 1):
         url = APPLE_RSS.format(country=t.country, page=page, app_id=t.app_id)
-        resp = requests.get(url, timeout=30)
-        if resp.status_code != 200:
-            log.warning("apple feed %s page %s -> HTTP %s", t.app_id, page, resp.status_code)
-            break
-        entries = resp.json().get("feed", {}).get("entry", [])
-        if isinstance(entries, dict):  # single-entry feeds are not wrapped in a list
-            entries = [entries]
+        entries = _apple_entries(url)
+        if page == 1:
+            for attempt in range(APPLE_EMPTY_RETRIES):
+                if entries is None or entries:
+                    break
+                time.sleep(APPLE_RETRY_WAIT_S * (attempt + 1))
+                entries = _apple_entries(url)
+            if entries == []:
+                log.warning("apple feed for %s (%s) is empty after %d retries; no App Store "
+                            "reviews this run", t.app, t.app_id, APPLE_EMPTY_RETRIES)
         if not entries:
             break
         out.extend(r for r in (parse_apple(e, t.app) for e in entries) if r)
