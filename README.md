@@ -6,9 +6,9 @@
 > Slack. Every finding quotes real reviews, and code checks each quote and number before it
 > is posted.
 
-![A weekly report posted to Slack by the Cloud Run job: headline, five findings with quotes and review IDs, a verification line, and a link to the full report](docs/slack.png)
+![A weekly report posted to Slack by the Cloud Run job: headline, a release alert for Duolingo iOS 7.150.0 crashes, five findings with quotes and review IDs, a verification line, and a link to the full report](docs/slack.png)
 
-<sub>A real report from the deployed job. One more claim was written but dropped by the verifier.</sub>
+<sub>A real report from the deployed job (2026-12-05). The release alert is a statistical test on SQL counts; all five findings passed the quote, review-ID and number checks.</sub>
 
 **Demo (84 s):** asking Claude Desktop about the reviews through the [MCP server](#ask-claude-about-the-reviews-mcp).
 It finds the Duolingo iOS 7.150.0 crash with the release alert and quoted reviews, then compares
