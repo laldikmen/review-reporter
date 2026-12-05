@@ -27,12 +27,13 @@ All numbers below are measured, not estimated.
 
 **Classification vs my 150 hand-labeled gold reviews**, with the current prompt (v2):
 
-| | Claude Haiku 5.5 | Gemini (`gemini-4-hydrogen`, free tier) |
-|---|---|---|
-| Category accuracy | **90.7%** | 88.0% |
-| Category macro-F1 | **0.77** | 0.68 |
-| Severity accuracy | 94.7% | 92.0% |
-| Evidence quotes found verbatim | 98.0% | 100% |
+| | Claude Haiku 5.5 | Claude Sonnet 5.5 | Gemini (`gemini-4-hydrogen`, free tier) |
+|---|---|---|---|
+| Category accuracy | **90.7%** | 88.0% | 88.0% |
+| Category macro-F1 | **0.77** | 0.73 | 0.68 |
+| Severity accuracy | 94.7% | 94.7% | 92.0% |
+| Evidence quotes found verbatim | 98.0% | 98.7% | 100% |
+| Cost per 1,000 reviews | $0.10 | $1.07 | $0 (about 20 requests a day) |
 
 **Prompt v1 → v2** (same model, same 150 reviews, 95% intervals from a paired bootstrap):
 
@@ -44,9 +45,19 @@ All numbers below are measured, not estimated.
 v2 fixed 6 reviews v1 got wrong and broke none. The accuracy interval excludes zero, so the
 gain is unlikely to be noise. v2 only rewrote category definitions (see Evaluation).
 
-**Haiku vs Gemini** (both v2): Haiku's accuracy lead (+2.7 pts, interval −0.7 to +6.7) could be
-noise, but its macro-F1 lead (+0.09, interval +0.01 to +0.18) holds, so it does better on rare
-categories. Together with cost and Gemini's free-tier limits, that's why Haiku runs in production.
+**Which model to run** (all v2, same 150 reviews):
+
+![Cost vs quality: Haiku 90.7% at $0.10 per 1,000 reviews, Sonnet 88.0% at $1.07, Gemini 88.0% on the free tier](docs/cost_quality.svg)
+
+- **Sonnet costs about 11× as much and is not more accurate.** Against Haiku it is −2.7 pts
+  (interval −6.0 to +1.3): it fixed 2 of Haiku's mistakes and made 6 new ones.
+- **Gemini ties on accuracy but is weaker on rare categories.** Haiku's accuracy lead (+2.7 pts,
+  interval −0.7 to +6.7) could be noise, but its macro-F1 lead (+0.09, interval +0.01 to +0.18)
+  holds. Gemini's free tier also allows only about 20 requests a day.
+
+So Haiku classifies in production, and Sonnet writes only the one weekly summary. The chart is
+generated from the database by [`scripts/cost_quality_chart.py`](scripts/cost_quality_chart.py)
+(accuracy with 95% Wilson intervals; cost is each model's measured gold-set run).
 
 **Cost and speed:**
 

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 342" width="820" height="342" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Cost vs quality of review classification models</title>
+<desc id="d">Claude Haiku 5.5: 90.7% accuracy (95% interval 84.9% to 94.4%), $0.10 per 1,000 reviews; Claude Sonnet 5.5: 88.0% accuracy (95% interval 81.8% to 92.3%), $1.07 per 1,000 reviews; Gemini (free tier): 88.0% accuracy (95% interval 81.8% to 92.3%), $0.00 per 1,000 reviews</desc>
+<style>
+  .bg { fill: #ffffff } .t1 { fill: #1f2328 } .t2 { fill: #59636e } .grid { stroke: #d1d9e0 }
+  .mark { fill: #257de0 } .whisker { stroke: #257de0 } .ring, .halo { stroke: #ffffff }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #0d1117 } .t1 { fill: #f0f6fc } .t2 { fill: #9198a1 } .grid { stroke: #3d444d }
+    .mark { fill: #338ced } .whisker { stroke: #338ced } .ring, .halo { stroke: #0d1117 }
+  }
+  text { font-size: 13px } .title { font-size: 17px; font-weight: 600 } .b { font-weight: 600 }
+  .small { font-size: 12px }
+  .halo { stroke-width: 4px; stroke-linejoin: round; paint-order: stroke }
+</style>
+<rect class="bg" width="820" height="342" rx="8"/>
+<text class="t1 title" x="20" y="34">Haiku is as accurate as Sonnet at a tenth of the cost</text>
+<text class="t2" x="20" y="56">Prompt v2, 150 hand-labeled reviews. Same reviews and prompt for every model.</text>
+<text class="t1 b" x="210" y="92">Category accuracy (95% interval)</text>
+<text class="t1 b" x="540" y="92">Cost per 1,000 reviews</text>
+<line class="grid" x1="210.0" x2="210.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="210.0" y="260" text-anchor="middle">75%</text>
+<line class="grid" x1="262.0" x2="262.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="262.0" y="260" text-anchor="middle">80%</text>
+<line class="grid" x1="314.0" x2="314.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="314.0" y="260" text-anchor="middle">85%</text>
+<line class="grid" x1="366.0" x2="366.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="366.0" y="260" text-anchor="middle">90%</text>
+<line class="grid" x1="418.0" x2="418.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="418.0" y="260" text-anchor="middle">95%</text>
+<line class="grid" x1="470.0" x2="470.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="470.0" y="260" text-anchor="middle">100%</text>
+<line class="grid" x1="540.0" x2="540.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="540.0" y="260" text-anchor="middle">$0.00</text>
+<line class="grid" x1="613.3" x2="613.3" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="613.3" y="260" text-anchor="middle">$0.40</text>
+<line class="grid" x1="686.7" x2="686.7" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="686.7" y="260" text-anchor="middle">$0.80</text>
+<line class="grid" x1="760.0" x2="760.0" y1="104" y2="242" stroke-width="1"/>
+<text class="t2 small" x="760.0" y="260" text-anchor="middle">$1.20</text>
+<text class="t1 b" x="20" y="129.0">Claude Haiku 5.5</text>
+<text class="t2 small" x="20" y="145.0">in production · macro-F1 0.77</text>
+<line class="whisker" x1="313.4" x2="411.3" y1="131.0" y2="131.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="mark ring" cx="372.9" cy="131.0" r="6" stroke-width="2"/>
+<text class="t1 halo" x="419.3" y="135.0">90.7%</text>
+<path class="mark" d="M540.0,124.0 H554.3 Q558.3,124.0 558.3,128.0 V134.0 Q558.3,138.0 554.3,138.0 H540.0 Z"/>
+<text class="t1 halo" x="566.3" y="135.0">$0.10</text>
+<text class="t1" x="20" y="175.0">Claude Sonnet 5.5</text>
+<text class="t2 small" x="20" y="191.0">macro-F1 0.73</text>
+<line class="whisker" x1="281.0" x2="389.6" y1="177.0" y2="177.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="mark ring" cx="345.2" cy="177.0" r="6" stroke-width="2"/>
+<text class="t1 halo" x="397.6" y="181.0">88.0%</text>
+<path class="mark" d="M540.0,170.0 H732.6 Q736.6,170.0 736.6,174.0 V180.0 Q736.6,184.0 732.6,184.0 H540.0 Z"/>
+<text class="t1 halo" x="744.6" y="181.0">$1.07</text>
+<text class="t1" x="20" y="221.0">Gemini (free tier)</text>
+<text class="t2 small" x="20" y="237.0">macro-F1 0.68</text>
+<line class="whisker" x1="281.0" x2="389.6" y1="223.0" y2="223.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="mark ring" cx="345.2" cy="223.0" r="6" stroke-width="2"/>
+<text class="t1 halo" x="397.6" y="227.0">88.0%</text>
+<text class="t1 halo" x="546.0" y="227.0">$0 <tspan class="t2 halo small">free tier, about 20 requests a day</tspan></text>
+<text class="t2 small" x="20" y="302">Accuracy difference vs Haiku, paired bootstrap 95% interval: Sonnet 5.5 −2.7 pts (−6.0 to +1.3); Gemini −2.7 pts (−6.7 to +0.7).</text>
+<text class="t2 small" x="20" y="322">Both intervals include 0: no model is measurably more accurate. Cost is the measured classification run, scaled to 1,000 reviews.</text>
+</svg>
