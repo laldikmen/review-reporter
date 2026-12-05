@@ -60,6 +60,23 @@ categories. Together with cost and Gemini's free-tier limits, that's why Haiku r
 A cheap model does the high-volume work and a stronger model writes the one summary per week.
 Every call is logged with tokens, cost and latency (`review-reporter costs`).
 
+### Release alerts
+
+Every report checks whether any problem category rose in an app's newest version compared
+with the previous one: a one-sided Fisher exact test per category, Holm-corrected across all
+comparisons, and an alert only if the adjusted p < 0.05, the share rose 3+ points, and at least
+5 reviews are affected. Alerts come from SQL counts and this test, not from the model, so they
+appear even if the summary fails.
+
+On the current data, 31 comparisons produced one alert:
+
+> duolingo (apple) bug_crash: 13% of 7.150.0 reviews (40 of 300) vs 4% of 7.149.2 (12 of 300),
+> +9 pts (p < 0.001)
+
+That's the same launch crash the summary model described from the review text, confirmed
+independently by the numbers. Clash Royale's iOS update, by contrast, raised `praise` from 20%
+to 36% and triggered nothing.
+
 ### What the checks caught
 
 These are real cases from building and running it:
@@ -87,6 +104,8 @@ flowchart LR
     DB --> C["classify<br/>Haiku, Pydantic-validated,<br/>quote checked"]
     C --> DB
     DB --> T["SQL trends<br/>week vs week,<br/>version vs version"]
+    T --> AL["release alerts<br/>Fisher exact + Holm"]
+    AL --> SL
     T --> S["summary<br/>Sonnet, cites review IDs"]
     S --> V{"verifier<br/>quotes, IDs, numbers"}
     V -->|kept claims| SL[Slack]
@@ -102,6 +121,8 @@ flowchart LR
    on the same data.
 3. **Trends** in SQL: each category's share of an app's reviews this week vs last week, and newest
    app version vs the previous one, per store (Play and iOS number versions differently).
+   **Release alerts** (`alerts.py`) test each problem category's rise between those two
+   versions and go at the top of the Slack message.
 4. **Summary:** the strong model gets the SQL tables and up to 12 example reviews per app
    (excluding `praise` and `other`, most severe first), and writes at most 6 findings. Each must cite review IDs and quote them word for word.
 5. **Verify** (`grounding.py`): a claim is dropped if a cited review doesn't exist, a quote isn't
@@ -156,6 +177,9 @@ Mistakes the AI made, and how they were caught:
 - **A link to a file that no longer exists.** The Slack message pointed to a Markdown report
   saved on Cloud Run's disk, which is wiped after each run. Caught in the first cloud run; reports
   now go to Cloud Storage.
+- **Assumed one version format per store.** Version ranking sorted version numbers as numbers,
+  so Clash Royale's old Play build code `160635013` ranked above the new `17.456.261206` and the
+  release comparison ran backwards. Found when the first release alerts ran on real data.
 - **A check that was too strict for its input.** The number check dropped a valid finding
   because the model was given raw fractions and rounded them its own way. The fix changed the
   input, not the check.
@@ -214,6 +238,13 @@ Postgres.
 - The number check allows any number that appears in the cited reviews or the tables, including
   version prefixes. It stops invented statistics, not every possible misuse of a real number.
 - The gold set is small and skewed toward `praise` (see Evaluation).
+- Some apps report both dotted versions and bare build numbers in one store (Clash Royale on
+  Play: `17.456.261206` and `160635013`). They can't be ordered against each other, so build
+  numbers are skipped, and that store gets no release comparison until two dotted versions
+  have enough reviews. This is why Clash Royale's post-update login problems on Play show up
+  in the summary but not as an alert.
+- Release alerts compare the reviews the stores return, which are the newest ones, so the
+  previous version is represented by its last days, not its whole life.
 
 ## Stack
 

@@ -81,3 +81,10 @@ def test_summary_gives_up_after_two_bad_replies(con, sample_reviews):
     client = _FlakyClient(bad=5)
     rep = _report_with(con, sample_reviews, client)
     assert client.summary_calls == 2 and "Summary unavailable" in rep.markdown
+
+
+def test_release_alerts_are_in_slack_and_markdown(con, sample_reviews):
+    rep = _report_with(con, sample_reviews, FakeClient())
+    assert "Release alerts" in rep.slack and "Release alerts" in rep.markdown
+    assert "Holm-corrected" in rep.markdown  # method note with the tables, not in Slack
+    assert "Holm-corrected" not in rep.slack

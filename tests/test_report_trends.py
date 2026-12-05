@@ -57,3 +57,19 @@ def test_week_table_share_is_none_when_a_week_has_no_reviews(con):
     _add(con, [("t0", "play", "1.0", 1, "ads")])
     (row,) = _week_table(con, "m", "v1", NOW)
     assert row["this_share"] == 1.0 and row["last_share"] is None
+
+
+def test_bare_build_numbers_are_not_ranked_against_dotted_versions(con):
+    """Clash Royale on Play reports both 17.456.261206 and 160635013. Sorted as numbers the
+    old build code looks newest, which would compare the release backwards."""
+    rows = [(f"new{i}", "play", "17.456.261206", 1, "account_access") for i in range(3)]
+    rows += [(f"code{i}", "play", "160635013", 5, "praise") for i in range(3)]
+    rows += [(f"prev{i}", "play", "17.400.1", 9, "praise") for i in range(3)]
+    # A store that only ever reports build numbers still gets ranked.
+    rows += [(f"a{i}", "apple", "500", 1, "praise") for i in range(3)]
+    rows += [(f"b{i}", "apple", "499", 5, "praise") for i in range(3)]
+    _add(con, rows)
+    ranked = {(r["store"], r["app_version"]): r["rank"]
+              for r in _version_table(con, "m", "v1", min_n=1)}
+    assert ranked == {("play", "17.456.261206"): 1, ("play", "17.400.1"): 2,
+                      ("apple", "500"): 1, ("apple", "499"): 2}

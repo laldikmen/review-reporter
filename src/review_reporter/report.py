@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
+from review_reporter.alerts import ALPHA, MIN_COUNT, MIN_INCREASE_PTS, find_alerts, format_alerts
 from review_reporter.grounding import verify_claim
 from review_reporter.llm import LLMClient, extract_json, log_call
 from review_reporter.schemas import ReportClaim, ReportDraft
@@ -51,7 +52,10 @@ ORDER BY app, this_week DESC, category
 # (Play and iOS use different version schemes, e.g. 160635013 vs 16.635.7). Versions are
 # ordered by their numeric parts, not by first review date: old builds keep getting
 # occasional reviews, so "first seen" would make a stale build look newest. Versions with
-# fewer than `min_n` labeled reviews are skipped as too small to compare.
+# fewer than `min_n` labeled reviews are skipped as too small to compare. Some apps report
+# both dotted versions and bare build numbers in one store (Clash Royale on Play:
+# 17.456.261206 and 160635013); the two can't be ordered against each other, so when a
+# store has dotted versions, bare build numbers are left out.
 VERSION_SQL = """
 WITH lab AS (
     SELECT r.app, r.store, r.app_version, l.category
@@ -65,10 +69,15 @@ v AS (
     FROM lab GROUP BY app, store, app_version
     HAVING count(*) >= ?
 ),
+v_scheme AS (
+    SELECT *, bool_or(contains(app_version, '.')) OVER (PARTITION BY app, store) AS any_dotted
+    FROM v
+),
 ranked AS (
     SELECT *, row_number() OVER (PARTITION BY app, store
                                  ORDER BY sort_key DESC, app_version DESC) AS rk
-    FROM v
+    FROM v_scheme
+    WHERE contains(app_version, '.') OR NOT any_dotted
 )
 SELECT lab.app, lab.store, lab.app_version, ranked.rk, lab.category,
        count(*) AS n, count(*) * 1.0 / any_value(ranked.total) AS share
@@ -255,6 +264,10 @@ def build_report(con, client: LLMClient, label_model: str, prompt_version: str, 
                 (kept.append(c) if ok else dropped.append(f"{c.statement} [{why}]"))
 
     head = [f"# Weekly review report — {now:%Y-%m-%d}", "", f"**{headline}**", ""]
+    # Alerts come from SQL counts and a statistical test, not the model, so they appear
+    # even when the summary fails.
+    alerts, n_tests = find_alerts(versions)
+    head += format_alerts(alerts, n_tests)
     if kept:
         head += ["## Key findings", ""]
         for c in kept:
@@ -265,7 +278,11 @@ def build_report(con, client: LLMClient, label_model: str, prompt_version: str, 
                     f"{len(kept)} claims kept, {len(dropped)} dropped because a quote, "
                     "review ID or number could not be verified.", ""]
     tables = ["## Volume by category (last 7 days vs previous 7)", "", _fmt_week(week),
-              "## Newest version vs previous version", "", _fmt_versions(versions)]
+              "## Newest version vs previous version", "", _fmt_versions(versions),
+              f"_Release alerts: one-sided Fisher exact test per problem category, newest vs "
+              f"previous version, Holm-corrected across {n_tests} comparisons. Alert when "
+              f"adjusted p < {ALPHA}, the share rose {MIN_INCREASE_PTS}+ points, and "
+              f"{MIN_COUNT}+ reviews._", ""]
     markdown = "\n".join(head + tables + verification)
     # Slack gets the findings, not the tables: tables don't render in Slack and would push
     # the findings past the message length limit.
