@@ -25,19 +25,28 @@ Duolingo (3,772 reviews). Apps are configured in YAML; the pipeline is app-agnos
 
 All numbers below are measured, not estimated.
 
-**Classification vs my hand-labeled gold set** (prompt v1):
+**Classification vs my 150 hand-labeled gold reviews**, with the current prompt (v2):
 
 | | Claude Haiku 5.5 | Gemini (`gemini-4-hydrogen`, free tier) |
 |---|---|---|
-| Gold reviews evaluated | 150 | 70 (free-tier daily quota) |
-| Category accuracy | 86.7% | 84.3% |
-| Category macro-F1 | 0.72 | 0.64 |
-| Severity accuracy | 93.3% | 94.3% |
-| Evidence quotes found verbatim | 98.7% | 100% |
+| Category accuracy | **90.7%** | 88.0% |
+| Category macro-F1 | **0.77** | 0.68 |
+| Severity accuracy | 94.7% | 92.0% |
+| Evidence quotes found verbatim | 98.0% | 100% |
 
-On the **same 70 reviews**, the two models are close: Gemini 84.3%, Haiku 82.9%, and they agree
-with each other on 88.6%. Haiku's higher overall score comes from the 80 reviews Gemini didn't
-get to, so I don't claim either model is better yet.
+**Prompt v1 → v2** (same model, same 150 reviews, 95% intervals from a paired bootstrap):
+
+| Haiku | v1 | v2 | Change | 95% interval |
+|---|---|---|---|---|
+| Category accuracy | 86.7% | 90.7% | **+4.0 pts** | +1.3 to +7.3 |
+| Category macro-F1 | 0.72 | 0.77 | +0.05 | +0.00 to +0.12 |
+
+v2 fixed 6 reviews v1 got wrong and broke none. The accuracy interval excludes zero, so the
+gain is unlikely to be noise. v2 only rewrote category definitions (see Evaluation).
+
+**Haiku vs Gemini** (both v2): Haiku's accuracy lead (+2.7 pts, interval −0.7 to +6.7) could be
+noise, but its macro-F1 lead (+0.09, interval +0.01 to +0.18) holds, so it does better on rare
+categories. Together with cost and Gemini's free-tier limits, that's why Haiku runs in production.
 
 **Cost and speed:**
 
@@ -107,14 +116,23 @@ flowchart LR
   create or edit it; a model grading itself against labels it wrote would measure nothing.
 - **Metrics** (`review-reporter evaluate`): accuracy, per-category precision, recall and F1,
   severity accuracy, quote verification rate, and the most common confusions.
-- **What the errors show:** most disagreements are about category boundaries, not model
-  mistakes:
-  - Positive comments about the content (lessons, gameplay) get labeled `core_experience`
-    instead of `praise`, because its definition says "core features working well or badly".
-  - Network errors fall between `performance` and `bug_crash`.
-  - "Lost progress" is listed under `account_access` but is often a bug.
-  Clarifying these definitions is the next prompt version (v2), measured against the same gold
-  set.
+- **Comparisons** (`review-reporter compare MODEL@v1 MODEL@v2`): two runs on the same gold
+  reviews, with the change in accuracy and macro-F1, a 95% paired-bootstrap interval, and how
+  many reviews were fixed or broken.
+- **From errors to prompt v2:** v1's disagreements were mostly about category boundaries, not
+  model mistakes:
+  - Positive comments about the content (lessons, gameplay) got `core_experience` instead of
+    `praise`, because its definition said "core features working well or badly".
+  - Network errors fell between `performance` and `bug_crash`.
+  - "Lost progress" was listed under `account_access`, but is often a bug.
+  - Requests for more content were split between `feature_request` and `core_experience`.
+
+  I decided each boundary (positive content → `praise`; progress lost to a bug → `bug_crash`,
+  to a ban or logout → `account_access`; network errors → `bug_crash`; asking wins →
+  `feature_request`; short positive reviews → `praise`). v2 wrote those into the category
+  definitions in `config/taxonomy.yaml`, and the gold labels were not changed to match.
+- **Still open:** requests for content are still sometimes labeled `core_experience` (3 of
+  Haiku's 14 errors), and 2 gold labels I made before v2 call network errors `performance`.
 - **Caveat:** 90 of the 150 gold labels are `praise`, and `ads` and `support` don't appear at
   all, so F1 for rare categories rests on 2–7 examples and is noisy. Macro-F1 averages only
   categories present in the gold set.

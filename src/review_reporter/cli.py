@@ -54,8 +54,25 @@ def cmd_evaluate(con, args) -> None:
     from review_reporter.evaluate import evaluate, to_markdown
 
     model = args.model or get_client().model
-    md = to_markdown(evaluate(con, model, load_taxonomy().prompt_version))
-    out = ROOT / "reports" / f"eval_{model.replace('/', '_')}.md"
+    pv = args.prompt_version or load_taxonomy().prompt_version
+    md = to_markdown(evaluate(con, model, pv))
+    # One file per model AND prompt version, so a new prompt doesn't overwrite the baseline.
+    out = ROOT / "reports" / f"eval_{model.replace('/', '_')}_{pv}.md"
+    out.write_text(md)
+    print(md + f"\nSaved to {out.relative_to(ROOT)}")
+
+
+def cmd_compare(con, args) -> None:
+    from review_reporter.evaluate import compare, compare_markdown
+
+    def run(spec: str) -> tuple[str, str]:
+        model, _, pv = spec.rpartition("@")
+        if not model:
+            raise SystemExit(f"Use MODEL@PROMPT_VERSION, e.g. claude-haiku-5-5@v1 (got {spec!r})")
+        return model, pv
+
+    md = compare_markdown(compare(con, run(args.a), run(args.b)))
+    out = ROOT / "reports" / f"compare_{args.a}_vs_{args.b}.md".replace("/", "_")
     out.write_text(md)
     print(md + f"\nSaved to {out.relative_to(ROOT)}")
 
@@ -133,6 +150,11 @@ def main(argv: list[str] | None = None) -> None:
     lb.add_argument("-n", type=int, default=150)
     ev = sub.add_parser("evaluate", help="score model labels against your gold labels")
     ev.add_argument("--model", default=None, help="defaults to the configured model")
+    ev.add_argument("--prompt-version", default=None,
+                    help="defaults to prompt_version in config/taxonomy.yaml")
+    cp = sub.add_parser("compare", help="paired comparison of two runs on the gold set")
+    cp.add_argument("a", help="baseline, as MODEL@PROMPT_VERSION")
+    cp.add_argument("b", help="candidate, as MODEL@PROMPT_VERSION")
     r = sub.add_parser("report", help="build the weekly report")
     r.add_argument("--slack", action="store_true", help="also post to Slack")
     sub.add_parser("costs", help="token usage and cost per run")
@@ -153,7 +175,7 @@ def main(argv: list[str] | None = None) -> None:
         store.start_run(con, args.run_id, args.cmd)
     try:
         {"fetch": cmd_fetch, "classify": cmd_classify, "label": cmd_label,
-         "evaluate": cmd_evaluate, "report": cmd_report, "costs": cmd_costs,
+         "evaluate": cmd_evaluate, "compare": cmd_compare, "report": cmd_report, "costs": cmd_costs,
          "run-weekly": cmd_run_weekly}[args.cmd](con, args)
         ok = True
     finally:

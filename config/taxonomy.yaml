@@ -2,13 +2,13 @@
 # Edit names/descriptions to fit your apps; the prompt and validation read this file.
 # If you change it after labeling gold data, re-check your gold labels.
 
-prompt_version: v1
+prompt_version: v2  # v2: clearer boundaries, decided from v1's gold-set confusions
 
 categories:
   - name: bug_crash
-    description: The app crashes, freezes, fails to load, or something is clearly broken.
+    description: The app crashes, freezes, fails to load, shows network or connection errors, or something is clearly broken. Includes progress lost because of a bug or an update.
   - name: performance
-    description: Slowness, lag, battery drain, overheating, large download size.
+    description: Slowness, lag, battery drain, overheating, large download size. Network or connection errors are bug_crash, not performance.
   - name: monetization
     description: Prices, subscriptions, in-app purchases, pay-to-win, refunds, billing problems.
   - name: ads
@@ -16,17 +16,17 @@ categories:
   - name: ux_design
     description: Confusing navigation, layout, onboarding, notifications, accessibility.
   - name: core_experience
-    description: The main content itself - gameplay and balance for games, core features working well or badly for other apps.
+    description: Complaints or specific criticism of the main content itself - gameplay and balance for games, how the core features work for other apps. Positive comments about the content are praise; asking for new content or features is feature_request.
   - name: feature_request
-    description: Asks for something new or for something removed to come back.
+    description: Asks for something new or for something removed to come back, including more or different content. When a review asks for something, this wins over core_experience. Asking for a fix to something broken is not a feature request.
   - name: account_access
-    description: Login, sign-up, verification, lost progress, account bans or locks.
+    description: Login, sign-up, verification, account bans or locks. Includes progress lost through a ban, logout or account problem; progress lost because of a bug is bug_crash.
   - name: support
     description: Customer service quality or responsiveness.
   - name: praise
-    description: Mainly positive with no specific complaint or request.
+    description: Mainly positive with no specific complaint or request, including positive comments about the content (lessons, gameplay, features) and very short positive reviews such as "Good" or "Nice app".
   - name: other
-    description: Spam, off-topic, or too vague to classify.
+    description: Spam, off-topic, or too vague to classify. Short positive reviews are praise, not other.
 
 severity:
   high: Blocks use of the app or loses money/progress.
