@@ -10,7 +10,13 @@
 
 <sub>A real report from the deployed job. One more claim was written but dropped by the verifier.</sub>
 
-<!-- TODO: link to a 60-second demo video -->
+**Demo (84 s):** asking Claude Desktop about the reviews through the [MCP server](#ask-claude-about-the-reviews-mcp).
+It finds the Duolingo iOS 7.150.0 crash with the release alert and quoted reviews, then compares
+ratings across apps and stores.
+
+[![Demo video: Claude Desktop answers "what broke in Duolingo's newest iOS version?" from the review database, with numbers, the release alert and quoted reviews](docs/demo.jpg)](docs/demo.mp4)
+
+<sub>Click the image to play the video (`docs/demo.mp4`).</sub>
 
 **Why:** product teams get hundreds of reviews per release and rarely read them. This agent reads
 them, sorts them into a configurable set of categories, compares releases, and posts a short report
@@ -218,7 +224,7 @@ lint and tests on every push.
 ## Ask Claude about the reviews (MCP)
 
 `review-reporter mcp` serves the review database to Claude Desktop, Claude Code or any MCP client,
-so you can ask follow-up questions the weekly report doesn't answer:
+so you can ask follow-up questions the weekly report doesn't answer ([demo video](docs/demo.mp4)):
 
 - "What changed for Duolingo in the newest iOS version? Show me the worst reviews."
 - "Which Revolut complaints mention fees, and how many are high severity?"
