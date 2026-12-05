@@ -120,8 +120,9 @@ def _pct(share: float | None) -> int | None:
     return None if share is None else round(share * 100)
 
 
-def _week_table(con, model, pv, now):
-    w0, w1 = now - timedelta(days=7), now - timedelta(days=14)
+def _week_table(con, model, pv, now, days: int = 7):
+    """Category shares in the last `days` days vs the `days` before (the report uses 7)."""
+    w0, w1 = now - timedelta(days=days), now - timedelta(days=2 * days)
     rows = con.execute(WEEK_SQL, [model, pv, w0, w1, w0, w0]).fetchall()
     cols = ["app", "category", "this_week", "last_week", "high_this_week",
             "app_this_week", "app_last_week"]

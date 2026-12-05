@@ -204,6 +204,53 @@ different, stronger model from either provider. Prices are per model in `config/
 Tests run offline with a fake model and never call a real API: `pytest -q` (34 tests). CI runs
 lint and tests on every push.
 
+## Ask Claude about the reviews (MCP)
+
+`review-reporter mcp` serves the review database to Claude Desktop, Claude Code or any MCP client,
+so you can ask follow-up questions the weekly report doesn't answer:
+
+- "What changed for Duolingo in the newest iOS version? Show me the worst reviews."
+- "Which Revolut complaints mention fees, and how many are high severity?"
+- "Compare average ratings across apps and stores."
+
+| Tool | What it returns |
+|---|---|
+| `overview` | Apps, stores, review counts and dates, the label set in use, category definitions |
+| `category_trends` | Category shares, last N days vs the N before (same SQL as the report) |
+| `release_comparison` | Newest vs previous version per store, plus the statistical release alerts |
+| `search_reviews` | Reviews by text, app, category, severity, version or recency |
+| `get_review` | One review with every label any model or prompt version gave it |
+| `query_sql` | Any read-only DuckDB query, up to 200 rows |
+
+**Read-only by construction**, not by asking the model nicely: every call opens the DuckDB file
+read-only with external access disabled and the configuration locked. Tests check that even
+`query_sql` can't delete or drop data, read other files (`read_csv('/etc/passwd')`), export,
+attach another database, install extensions, or turn the lock off. All tools are marked
+read-only in their MCP annotations.
+
+Add it to Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "review-reporter": {
+      "command": "/path/to/review-reporter/.venv/bin/review-reporter",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+or to Claude Code: `claude mcp add review-reporter -- /path/to/review-reporter/.venv/bin/review-reporter mcp`.
+
+It reads `data/reviews.duckdb` by default. To query what the cloud job has collected, copy the
+database from the bucket and point `REVIEWS_DB` at it (add `"env": {"REVIEWS_DB": "..."}` to the
+config above):
+
+```bash
+gcloud storage cp gs://<your-bucket>/reviews.duckdb data/cloud.duckdb
+```
+
 ## Deploy (Cloud Run job + Cloud Scheduler)
 
 ```
@@ -248,5 +295,5 @@ Postgres.
 
 ## Stack
 
-Python · Pydantic · DuckDB (SQL) · Claude API (Haiku, Sonnet) · Gemini API · Google Cloud Run,
+Python · Pydantic · DuckDB (SQL) · Claude API (Haiku, Sonnet) · Gemini API · MCP · Google Cloud Run,
 Scheduler, Secret Manager, Cloud Storage, Cloud Build · Slack webhooks · GitHub Actions

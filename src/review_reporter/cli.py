@@ -158,10 +158,15 @@ def main(argv: list[str] | None = None) -> None:
     r = sub.add_parser("report", help="build the weekly report")
     r.add_argument("--slack", action="store_true", help="also post to Slack")
     sub.add_parser("costs", help="token usage and cost per run")
+    sub.add_parser("mcp", help="serve the review database to Claude over MCP (stdio, read-only)")
     w = sub.add_parser("run-weekly", help="fetch + classify + report + Slack")
     w.add_argument("--limit", type=int, default=None)
 
     args = p.parse_args(argv)
+    if args.cmd == "mcp":  # stdout belongs to the MCP protocol: no DB writes, no prints
+        from review_reporter.mcp_server import main as serve
+
+        return serve()
     args.run_id = uuid.uuid4().hex
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s")
